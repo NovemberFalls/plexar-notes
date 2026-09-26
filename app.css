@@ -293,6 +293,71 @@ body {
   border-bottom-color: var(--px-accent);
 }
 
+/* Wiki links whose note does not exist yet; clicking offers to create the file. */
+.note-body a.wikilink-missing {
+  color: var(--px-warn);
+  border-bottom: 1px dashed var(--px-warn);
+}
+
+.note-body a.wikilink-missing:hover {
+  border-bottom-style: solid;
+}
+
+/* ---------- linked from ---------- */
+
+.backlinks {
+  margin-top: 48px;
+  padding-top: 16px;
+  border-top: 1px solid var(--px-border);
+}
+
+.backlinks-title {
+  margin: 0 0 8px;
+  font-family: var(--px-font-display);
+  font-weight: 500;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  color: var(--px-dim);
+}
+
+.backlinks-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.backlink {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: var(--px-radius-sm);
+  border: 1px solid var(--px-border);
+  background: var(--px-surface);
+  color: var(--px-text);
+  font-size: 13.5px;
+  text-decoration: none;
+}
+
+.backlink:hover {
+  background: var(--px-elev);
+  color: var(--px-fg);
+  border-color: var(--px-border-strong);
+}
+
+.backlink:focus-visible {
+  outline: 2px solid var(--px-accent);
+  outline-offset: 1px;
+}
+
+.backlink-folder {
+  color: var(--px-dim);
+  font-size: 12px;
+}
+
 .note-body strong {
   color: var(--px-fg-2);
 }
