@@ -17,10 +17,13 @@
         <p class="folder-name" id="folder-name" title="Open folder"></p>
       </div>
       <div class="sidebar-actions">
+        <button class="button" id="new-note" type="button" title="Create a new note next to the open note">New note</button>
+        <button class="button" id="new-folder" type="button" title="Create a new folder next to the open note">New folder</button>
         <button class="button" id="quick-open" type="button" title="Quick open (Ctrl+P)">Quick open</button>
         <button class="button" id="refresh" type="button" title="Reload the folder tree from disk">Refresh</button>
       </div>
     </header>
+    <p class="sidebar-status" id="sidebar-status" role="status" aria-live="polite" hidden></p>
     <div class="search">
       <label class="search-label" for="search-input">Search</label>
       <input class="search-input" id="search-input" type="search" placeholder="Search in files (Ctrl+Shift+F)" autocomplete="off" spellcheck="false">
@@ -51,6 +54,7 @@
 <script src="lib/render.js"></script>
 <script src="lib/wikilinks.js"></script>
 <script src="lib/search.js"></script>
+<script src="lib/paths-ui.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
