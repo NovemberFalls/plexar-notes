@@ -8,6 +8,7 @@ const fsp = require("node:fs/promises");
 const path = require("node:path");
 const { resolveInside, toPosix } = require("./lib/safe-path.js");
 const { buildTree } = require("./lib/tree.js");
+const { buildLinkIndex } = require("./lib/wikilinks.js");
 
 const REPO_DIR = __dirname;
 const MAX_BODY = 20 * 1024 * 1024; // 20 MB cap on written note bodies
@@ -161,6 +162,18 @@ function createServer(folder) {
     async tree() {
       return buildTree(await walk(rootAbs, "", []));
     },
+    // Reads every `.md` file under the folder (dotfiles already skipped by walk) and builds
+    // the link index: {links, backlinks, unresolved} keyed by posix-relative paths.
+    async links() {
+      const entries = await walk(rootAbs, "", []);
+      const files = [];
+      for (const entry of entries) {
+        if (entry.type !== "file" || !/\.md$/i.test(entry.path)) continue;
+        const content = await fsp.readFile(path.join(rootAbs, entry.path), "utf8");
+        files.push({ path: entry.path, content });
+      }
+      return buildLinkIndex(files);
+    },
     async readFile(rel) {
       const abs = resolveInside(rootAbs, rel);
       const st = await fsp.stat(abs);
@@ -211,6 +224,9 @@ function createServer(folder) {
       }
       if (pathname === "/api/tree" && method === "GET") {
         return sendJson(res, 200, await api.tree());
+      }
+      if (pathname === "/api/links" && method === "GET") {
+        return sendJson(res, 200, await api.links());
       }
       if (pathname === "/api/file") {
         if (pathParam === null) throw httpError(400, "Missing path");

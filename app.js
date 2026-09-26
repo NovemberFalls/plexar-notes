@@ -1,6 +1,8 @@
 // Plexar Notes app shell: fetches the folder tree and notes from the server, renders the
 // tree in the sidebar and the open note in the main pane, and keeps the URL hash
-// (`#/path/to/note.md`) in sync so a reload reopens the same note. Read-only for now.
+// (`#/path/to/note.md`) in sync so a reload reopens the same note. Wiki links resolve
+// against the tree, missing ones can be created, and a "Linked from" list under the note
+// comes from /api/links. Editing existing notes is not here yet.
 
 (function () {
   const OPEN_FOLDERS_KEY = "plexar-notes.open-folders";
@@ -13,10 +15,13 @@
     note: document.getElementById("note"),
     title: document.getElementById("note-title"),
     body: document.getElementById("note-body"),
+    backlinks: document.getElementById("backlinks"),
+    backlinksList: document.getElementById("backlinks-list"),
   };
 
   const state = {
     tree: null,
+    links: null, // {links, backlinks, unresolved} from /api/links
     currentPath: "",
     openFolders: loadOpenFolders(),
   };
@@ -87,20 +92,25 @@
     return data;
   }
 
-  // Finds the first `.md` file whose name (without the extension) matches `target`,
-  // case-insensitively; used to resolve [[wiki links]] to an existing note.
-  function findNoteByName(node, target) {
-    const want = String(target).replace(/\.md$/i, "").toLowerCase();
-    let hit = null;
+  function parentFolder(path) {
+    const i = path.lastIndexOf("/");
+    return i === -1 ? "" : path.slice(0, i + 1);
+  }
+
+  // Every `.md` path in the current tree, used to resolve [[wiki links]] with
+  // `resolveTarget` from lib/wikilinks.js (loaded as a plain script).
+  function markdownPaths() {
+    const out = [];
     (function walk(n) {
-      if (hit || !n) return;
-      if (n.type === "file" && isMarkdown(n.name) && noteTitle(n.path).toLowerCase() === want) {
-        hit = n;
-        return;
-      }
+      if (!n) return;
+      if (n.type === "file" && isMarkdown(n.name)) out.push(n.path);
       for (const child of n.children || []) walk(child);
-    })(node);
-    return hit;
+    })(state.tree);
+    return out;
+  }
+
+  function resolveWikiTarget(target) {
+    return resolveTarget(target || "", markdownPaths());
   }
 
   // ---------- sidebar ----------
@@ -120,6 +130,7 @@
     try {
       state.tree = await getJson("/api/tree");
       renderTree();
+      markMissingLinks();
     } catch (err) {
       el.tree.textContent = "";
       const p = document.createElement("p");
@@ -256,6 +267,7 @@
     el.empty.hidden = false;
     el.title.textContent = "";
     el.body.textContent = "";
+    hideBacklinks();
     markCurrentFile();
   }
 
@@ -263,6 +275,8 @@
     el.title.textContent = noteTitle(path);
     el.title.classList.remove("note-error");
     el.body.innerHTML = window.PlexarRender.renderMarkdown(content, { notePath: path });
+    markMissingLinks();
+    renderBacklinks(); // from the cached index; openNote refetches right after
     el.empty.hidden = true;
     el.note.hidden = false;
     el.note.closest(".main").scrollTop = 0;
@@ -276,8 +290,69 @@
     p.className = "note-error";
     p.textContent = `Could not open this note: ${message}`;
     el.body.append(p);
+    hideBacklinks();
     el.empty.hidden = true;
     el.note.hidden = false;
+  }
+
+  // Flags wiki links in the open note that match no `.md` file in the tree.
+  function markMissingLinks() {
+    if (!state.tree) return;
+    for (const link of el.body.querySelectorAll("a.wikilink")) {
+      const missing = resolveWikiTarget(link.dataset.target) === null;
+      link.classList.toggle("wikilink-missing", missing);
+      if (missing) link.title = "This note does not exist yet. Click to create it";
+      else link.removeAttribute("title");
+    }
+  }
+
+  // ---------- backlinks ----------
+
+  function hideBacklinks() {
+    el.backlinks.hidden = true;
+    el.backlinksList.textContent = "";
+  }
+
+  // Fetches the link index for the whole folder. Called when a note opens; call again
+  // after a note is saved so the "Linked from" list stays current.
+  async function loadLinks() {
+    try {
+      state.links = await getJson("/api/links");
+    } catch {
+      state.links = null;
+    }
+    renderBacklinks();
+  }
+
+  function renderBacklinks() {
+    const sources = state.links && state.currentPath ? state.links.backlinks[state.currentPath] || [] : [];
+    el.backlinksList.textContent = "";
+    if (sources.length === 0) {
+      el.backlinks.hidden = true;
+      return;
+    }
+    for (const source of sources) {
+      const li = document.createElement("li");
+      const a = document.createElement("a");
+      a.className = "backlink";
+      a.href = hashFor(source);
+      a.title = source;
+      a.textContent = noteTitle(source);
+      const where = parentFolder(source);
+      if (where) {
+        const small = document.createElement("span");
+        small.className = "backlink-folder";
+        small.textContent = where;
+        a.append(" ", small);
+      }
+      a.addEventListener("click", event => {
+        event.preventDefault();
+        navigateTo(source);
+      });
+      li.append(a);
+      el.backlinksList.append(li);
+    }
+    el.backlinks.hidden = false;
   }
 
   let openSeq = 0;
@@ -294,7 +369,37 @@
     } catch (err) {
       if (seq !== openSeq) return;
       showError(path, err.message);
+      return;
     }
+    await loadLinks();
+  }
+
+  // Creates `Name.md` next to the open note with a heading, reloads the tree and opens it.
+  async function createNote(target) {
+    const name = String(target).trim();
+    const rel = `${parentFolder(state.currentPath)}${name}.md`;
+    const heading = name.slice(name.lastIndexOf("/") + 1);
+    try {
+      const res = await fetch(`/api/file?path=${encodeURIComponent(rel)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "text/markdown; charset=utf-8" },
+        body: `# ${heading}\n\n`,
+      });
+      if (!res.ok) {
+        let data = null;
+        try {
+          data = await res.json();
+        } catch {
+          // Non-JSON answer: fall through to the status text.
+        }
+        throw new Error((data && data.error) || `${res.status} ${res.statusText}`);
+      }
+    } catch (err) {
+      alert(`Could not create the file: ${err.message}`);
+      return;
+    }
+    await loadTree();
+    navigateTo(rel);
   }
 
   // Sets the hash; the hashchange listener does the actual opening so that direct URL
@@ -318,13 +423,19 @@
   }
 
   // Wiki links rendered by lib/render.js point at `#` with a data-target; resolve them to
-  // an existing note in the tree. Creating missing notes is out of scope for now.
+  // an existing note in the tree, or offer to create the note next to the open one.
   el.body.addEventListener("click", event => {
     const link = event.target.closest("a.wikilink");
     if (!link) return;
     event.preventDefault();
-    const hit = findNoteByName(state.tree, link.dataset.target || "");
-    if (hit) navigateTo(hit.path);
+    const target = (link.dataset.target || "").trim();
+    if (!target) return;
+    const hit = resolveWikiTarget(target);
+    if (hit) {
+      navigateTo(hit);
+      return;
+    }
+    if (confirm(`Create "${target}.md" next to this note?`)) createNote(target);
   });
 
   el.refresh.addEventListener("click", () => {
