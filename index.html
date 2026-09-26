@@ -20,8 +20,9 @@ li button{background:none; color:var(--px-muted); border-color:var(--px-border);
   <ul id="list"></ul>
 </main>
 <script src="notes.js"></script>
+<script src="storage.js"></script>
 <script>
-let notes = [];
+let notes = loadNotes();
 function render(){
   const list = document.getElementById("list");
   list.innerHTML = "";
@@ -30,7 +31,7 @@ function render(){
     li.textContent = n.text;
     const del = document.createElement("button");
     del.textContent = "Delete";
-    del.onclick = () => { notes = removeNote(notes, n.id); render(); };
+    del.onclick = () => { notes = removeNote(notes, n.id); saveNotes(notes); render(); };
     li.append(del);
     list.append(li);
   }
@@ -39,6 +40,7 @@ document.getElementById("add").onsubmit = e => {
   e.preventDefault();
   const box = document.getElementById("text");
   notes = addNote(notes, box.value);
+  saveNotes(notes);
   box.value = "";
   render();
 };
