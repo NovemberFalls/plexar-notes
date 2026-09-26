@@ -6,12 +6,16 @@
 // (ranked by `quickOpen` from lib/search.js) and the sidebar search box asks /api/search
 // for full-text hits. The sidebar header creates notes and folders, and each tree item has
 // a context menu (hover "⋯", right-click, Delete/F2) to rename, move or delete it; the
-// path arithmetic for those lives in lib/paths-ui.js. Editing existing notes is not here
-// yet.
+// path arithmetic for those lives in lib/paths-ui.js. A toolbar above the note switches
+// between Read (rendered) and Edit (a raw Markdown textarea, Ctrl+E toggles); edits are
+// saved by `createAutosave` from lib/autosave.js (debounced, Ctrl+S saves now) and the
+// toolbar's status line reports "Unsaved changes", "Saving..." or "Saved at 14:05".
 
 (function () {
   const OPEN_FOLDERS_KEY = "plexar-notes.open-folders";
+  const MODE_KEY = "plexar-notes.mode";
   const paths = window.PlexarPathsUi;
+  const { createAutosave } = window.PlexarAutosave;
 
   const el = {
     folderName: document.getElementById("folder-name"),
@@ -24,6 +28,11 @@
     note: document.getElementById("note"),
     title: document.getElementById("note-title"),
     body: document.getElementById("note-body"),
+    toolbar: document.getElementById("note-toolbar"),
+    modeRead: document.getElementById("mode-read"),
+    modeEdit: document.getElementById("mode-edit"),
+    saveStatus: document.getElementById("save-status"),
+    editor: document.getElementById("note-editor"),
     backlinks: document.getElementById("backlinks"),
     backlinksList: document.getElementById("backlinks-list"),
     quickOpen: document.getElementById("quick-open"),
@@ -36,15 +45,36 @@
 
   const SEARCH_DEBOUNCE_MS = 250;
   const PALETTE_LIMIT = 20;
+  const AUTOSAVE_DELAY_MS = 800;
 
   const state = {
     tree: null,
     links: null, // {links, backlinks, unresolved} from /api/links
     currentPath: "",
     openFolders: loadOpenFolders(),
+    mode: loadMode(), // "read" | "edit", kept per tab in sessionStorage
+    content: "", // raw Markdown of the open note, as last typed or loaded
+    autosave: null, // createAutosave instance for the open note
+    unloading: false, // set by beforeunload so the last save can outlive the page
   };
 
   // ---------- persistence ----------
+
+  function loadMode() {
+    try {
+      return sessionStorage.getItem(MODE_KEY) === "edit" ? "edit" : "read";
+    } catch {
+      return "read";
+    }
+  }
+
+  function saveMode() {
+    try {
+      sessionStorage.setItem(MODE_KEY, state.mode);
+    } catch {
+      // Storage may be unavailable; the mode still holds for this page.
+    }
+  }
 
   function loadOpenFolders() {
     try {
@@ -321,10 +351,14 @@
 
   function showEmpty() {
     state.currentPath = "";
+    flushCurrent(); // the note being left keeps its path; nothing typed is lost
+    dropAutosave();
     el.note.hidden = true;
+    el.toolbar.hidden = true;
     el.empty.hidden = false;
     el.title.textContent = "";
     el.body.textContent = "";
+    el.editor.value = "";
     hideBacklinks();
     markCurrentFile();
   }
@@ -332,15 +366,24 @@
   function showNote(path, content) {
     el.title.textContent = noteTitle(path);
     el.title.classList.remove("note-error");
-    el.body.innerHTML = window.PlexarRender.renderMarkdown(content, { notePath: path });
-    markMissingLinks();
-    renderBacklinks(); // from the cached index; openNote refetches right after
+    state.content = content;
+    startAutosave(path, content);
     el.empty.hidden = true;
+    el.toolbar.hidden = false;
     el.note.hidden = false;
+    applyMode();
     el.note.closest(".main").scrollTop = 0;
   }
 
+  // Renders `state.content` into the reading view.
+  function renderNote() {
+    el.body.innerHTML = window.PlexarRender.renderMarkdown(state.content, { notePath: state.currentPath });
+    markMissingLinks();
+    renderBacklinks(); // from the cached index; openNote refetches right after
+  }
+
   function showError(path, message) {
+    dropAutosave();
     el.title.textContent = noteTitle(path);
     el.title.classList.add("note-error");
     el.body.textContent = "";
@@ -350,8 +393,119 @@
     el.body.append(p);
     hideBacklinks();
     el.empty.hidden = true;
+    el.toolbar.hidden = true;
+    el.body.hidden = false;
+    el.editor.hidden = true;
+    el.note.classList.remove("is-editing");
     el.note.hidden = false;
   }
+
+  // ---------- editing ----------
+  // The toolbar's Read | Edit control swaps the rendered view for a raw Markdown textarea.
+  // Every keystroke goes to the note's autosave (lib/autosave.js), which PUTs the text to
+  // /api/file once typing pauses; Ctrl+S saves now, switching to Read or to another note
+  // and closing the tab flush first.
+
+  function setSaveStatus(text, isError) {
+    el.saveStatus.textContent = text || "";
+    el.saveStatus.classList.toggle("is-error", Boolean(isError));
+  }
+
+  function clockTime(when) {
+    const pad = n => String(n).padStart(2, "0");
+    return `${pad(when.getHours())}:${pad(when.getMinutes())}`;
+  }
+
+  function putFile(path, text) {
+    return request(`/api/file?path=${encodeURIComponent(path)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "text/markdown; charset=utf-8" },
+      body: text,
+      // Lets the beforeunload flush finish after the tab closes. Only then: keepalive
+      // requests are capped at 64 KB, which a long note would exceed.
+      keepalive: state.unloading,
+    });
+  }
+
+  // One autosave per opened note, so a save always goes to the path it was typed for.
+  function startAutosave(path, content) {
+    if (state.autosave) state.autosave.flush(); // anything typed while this note loaded
+    const autosave = createAutosave({
+      delayMs: AUTOSAVE_DELAY_MS,
+      initialText: content,
+      save: async text => {
+        await putFile(path, text);
+        if (state.autosave === autosave) loadLinks(); // the note's links may have changed
+      },
+      onStatus: (kind, detail) => {
+        if (state.autosave !== autosave) return; // a later note owns the status line
+        if (kind === "saving") setSaveStatus("Saving...", false);
+        else if (kind === "saved") setSaveStatus(`Saved at ${clockTime(detail)}`, false);
+        else if (kind === "error") setSaveStatus(`Could not save: ${detail.message}`, true);
+      },
+    });
+    state.autosave = autosave;
+    setSaveStatus("", false);
+  }
+
+  function dropAutosave() {
+    state.autosave = null;
+    state.content = "";
+    setSaveStatus("", false);
+  }
+
+  // Saves the open note's pending change, if any; resolves once the save has settled.
+  function flushCurrent() {
+    return state.autosave ? state.autosave.flush() : Promise.resolve();
+  }
+
+  // Shows the reading view or the editor for `state.mode` and marks the control.
+  function applyMode() {
+    const editing = state.mode === "edit";
+    el.modeRead.setAttribute("aria-pressed", editing ? "false" : "true");
+    el.modeEdit.setAttribute("aria-pressed", editing ? "true" : "false");
+    el.note.classList.toggle("is-editing", editing);
+    if (editing) {
+      if (el.editor.value !== state.content) el.editor.value = state.content;
+      el.body.hidden = true;
+      el.backlinks.hidden = true;
+      el.editor.hidden = false;
+    } else {
+      el.editor.hidden = true;
+      el.body.hidden = false;
+      renderNote();
+    }
+  }
+
+  async function setMode(mode) {
+    if (mode === state.mode) return;
+    state.mode = mode;
+    saveMode();
+    if (!state.autosave) return; // no note open (or it failed to open): nothing to show
+    if (mode === "read") await flushCurrent(); // so the rendered view matches the disk
+    applyMode();
+    if (mode === "edit") el.editor.focus();
+  }
+
+  function toggleMode() {
+    setMode(state.mode === "edit" ? "read" : "edit");
+  }
+
+  el.modeRead.addEventListener("click", () => setMode("read"));
+  el.modeEdit.addEventListener("click", () => setMode("edit"));
+
+  el.editor.addEventListener("input", () => {
+    if (!state.autosave) return;
+    state.content = el.editor.value;
+    state.autosave.changed(state.content);
+    // Typing back to the saved text cancels the pending save, so say nothing then.
+    setSaveStatus(state.autosave.isDirty() ? "Unsaved changes" : "", false);
+  });
+
+  window.addEventListener("beforeunload", () => {
+    state.unloading = true;
+    flushCurrent();
+  });
 
   // Flags wiki links in the open note that match no `.md` file in the tree.
   function markMissingLinks() {
@@ -410,13 +564,15 @@
       li.append(a);
       el.backlinksList.append(li);
     }
-    el.backlinks.hidden = false;
+    el.backlinks.hidden = state.mode === "edit"; // the list waits under the reading view
   }
 
   let openSeq = 0;
 
   async function openNote(path) {
     const seq = ++openSeq;
+    await flushCurrent(); // the note being left keeps nothing unsaved
+    if (seq !== openSeq) return;
     state.currentPath = path;
     markCurrentFile();
     revealPath(path);
@@ -525,6 +681,7 @@
   async function moveItem(node, to) {
     const from = node.path;
     if (!to || to === from) return;
+    if (state.currentPath && paths.isInside(state.currentPath, from)) await flushCurrent();
     const ok = await attempt(`Could not move ${node.name}`, () =>
       request("/api/move", {
         method: "POST",
@@ -563,6 +720,8 @@
 
   async function deleteItem(node) {
     if (!confirm(paths.deleteQuestion(node.name, node.type))) return;
+    // A pending edit of a note about to go must not recreate the file after the delete.
+    if (state.autosave && state.currentPath && paths.isInside(state.currentPath, node.path)) state.autosave.cancel();
     const ok = await attempt(`Could not delete ${node.name}`, () =>
       request(`/api/file?path=${encodeURIComponent(node.path)}`, { method: "DELETE" })
     );
@@ -1097,7 +1256,7 @@
 
   // ---------- keyboard shortcuts ----------
   // Ctrl+P (Cmd+P on Mac) opens quick open instead of the print dialog; Ctrl+Shift+F
-  // (Cmd+Shift+F) focuses the search box.
+  // (Cmd+Shift+F) focuses the search box; Ctrl+E toggles Read | Edit and Ctrl+S saves now.
 
   window.addEventListener("keydown", event => {
     const mod = event.ctrlKey || event.metaKey;
@@ -1109,6 +1268,13 @@
     } else if (event.code === "KeyF" && event.shiftKey) {
       event.preventDefault();
       focusSearch();
+    } else if (event.code === "KeyE" && !event.shiftKey) {
+      if (!state.autosave) return; // no note open: leave the browser's shortcut alone
+      event.preventDefault();
+      toggleMode();
+    } else if (event.code === "KeyS" && !event.shiftKey) {
+      event.preventDefault();
+      flushCurrent();
     }
   });
 
