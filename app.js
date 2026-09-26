@@ -4,14 +4,21 @@
 // against the tree, missing ones can be created, and a "Linked from" list under the note
 // comes from /api/links. Ctrl+P opens a quick-open palette over the tree's `.md` paths
 // (ranked by `quickOpen` from lib/search.js) and the sidebar search box asks /api/search
-// for full-text hits. Editing existing notes is not here yet.
+// for full-text hits. The sidebar header creates notes and folders, and each tree item has
+// a context menu (hover "⋯", right-click, Delete/F2) to rename, move or delete it; the
+// path arithmetic for those lives in lib/paths-ui.js. Editing existing notes is not here
+// yet.
 
 (function () {
   const OPEN_FOLDERS_KEY = "plexar-notes.open-folders";
+  const paths = window.PlexarPathsUi;
 
   const el = {
     folderName: document.getElementById("folder-name"),
     refresh: document.getElementById("refresh"),
+    newNote: document.getElementById("new-note"),
+    newFolder: document.getElementById("new-folder"),
+    status: document.getElementById("sidebar-status"),
     tree: document.getElementById("tree"),
     empty: document.getElementById("empty"),
     note: document.getElementById("note"),
@@ -174,9 +181,36 @@
     return ul;
   }
 
+  // The row's hover button that opens the item's context menu. It sits next to the row
+  // button (not inside it: a button cannot contain a button).
+  function renderMoreButton(node) {
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "tree-more";
+    more.title = `Actions for ${node.name}`;
+    more.setAttribute("aria-label", `Actions for ${node.name}`);
+    more.setAttribute("aria-haspopup", "menu");
+    more.textContent = "⋯";
+    more.addEventListener("click", event => {
+      event.stopPropagation();
+      const box = more.getBoundingClientRect();
+      openMenu(node, box.left, box.bottom);
+    });
+    return more;
+  }
+
+  function renderLine(node, button) {
+    const line = document.createElement("div");
+    line.className = "tree-line";
+    line.append(button, renderMoreButton(node));
+    return line;
+  }
+
   function renderFolder(node) {
     const li = document.createElement("li");
     li.className = "tree-item tree-item-folder";
+    li.dataset.path = node.path;
+    li.dataset.type = "folder";
     const open = state.openFolders.has(node.path);
 
     const button = document.createElement("button");
@@ -184,6 +218,8 @@
     button.className = "tree-row tree-folder";
     button.setAttribute("aria-expanded", open ? "true" : "false");
     button.title = node.path;
+    button.dataset.path = node.path;
+    button.dataset.type = "folder";
 
     const chevron = document.createElement("span");
     chevron.className = "tree-chevron";
@@ -195,7 +231,7 @@
     name.textContent = node.name;
 
     button.append(chevron, name);
-    li.append(button);
+    li.append(renderLine(node, button));
 
     const children = renderChildren(node.children || []);
     children.hidden = !open;
@@ -216,11 +252,14 @@
   function renderFile(node) {
     const li = document.createElement("li");
     li.className = "tree-item tree-item-file";
+    li.dataset.path = node.path;
+    li.dataset.type = "file";
 
     const button = document.createElement("button");
     button.type = "button";
     button.className = "tree-row tree-file";
     button.dataset.path = node.path;
+    button.dataset.type = "file";
     button.title = node.path;
 
     const name = document.createElement("span");
@@ -242,8 +281,16 @@
       button.setAttribute("aria-disabled", "true");
     }
 
-    li.append(button);
+    li.append(renderLine(node, button));
     return li;
+  }
+
+  // The tree node for a rendered row, from the `data-path`/`data-type` it carries.
+  function nodeFromElement(element) {
+    const item = element && element.closest ? element.closest("[data-path]") : null;
+    if (!item || !item.dataset.type) return null;
+    const path = item.dataset.path;
+    return { path, type: item.dataset.type, name: paths.baseName(path) };
   }
 
   function markCurrentFile() {
@@ -385,32 +432,362 @@
     await loadLinks();
   }
 
+  // ---------- file operations ----------
+  // New note / new folder from the header, and rename / move / delete per tree item.
+  // Every operation talks to the server, reloads the tree from disk, and reports any
+  // server error in the status line under the sidebar header.
+
+  function setStatus(message, isError) {
+    el.status.textContent = message || "";
+    el.status.classList.toggle("is-error", Boolean(isError));
+    el.status.hidden = !message;
+  }
+
+  function clearStatus() {
+    setStatus("", false);
+  }
+
+  // A fetch that turns non-2xx answers ({error} JSON or status text) into an Error.
+  async function request(url, options) {
+    const res = await fetch(url, options);
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      // Non-JSON answer: fall through to the status text.
+    }
+    if (!res.ok) throw new Error((data && data.error) || `${res.status} ${res.statusText}`);
+    return data;
+  }
+
+  // Runs one operation and reports its failure; resolves true when it succeeded.
+  async function attempt(label, work) {
+    clearStatus();
+    try {
+      await work();
+      return true;
+    } catch (err) {
+      setStatus(`${label}: ${err.message}`, true);
+      return false;
+    }
+  }
+
+  // Asks for a single file or folder name; returns "" when cancelled or invalid.
+  function askName(question, initial) {
+    const answer = prompt(question, initial || "");
+    if (answer === null) return "";
+    const name = answer.trim();
+    if (!name) return "";
+    if (!paths.isValidName(name)) {
+      setStatus("A name cannot contain slashes or be . or ..", true);
+      return "";
+    }
+    return name;
+  }
+
+  // Reloads the tree (and the link index when a note is open) after a change on disk.
+  async function refreshAfterChange() {
+    await loadTree();
+    if (state.currentPath) await loadLinks();
+  }
+
   // Creates `Name.md` next to the open note with a heading, reloads the tree and opens it.
   async function createNote(target) {
     const name = String(target).trim();
-    const rel = `${parentFolder(state.currentPath)}${name}.md`;
-    const heading = name.slice(name.lastIndexOf("/") + 1);
-    try {
-      const res = await fetch(`/api/file?path=${encodeURIComponent(rel)}`, {
+    const rel = paths.newPathFor(state.currentPath, name);
+    const heading = paths.baseName(rel).replace(/\.md$/i, "");
+    const ok = await attempt("Could not create the note", () =>
+      request(`/api/file?path=${encodeURIComponent(rel)}`, {
         method: "PUT",
         headers: { "Content-Type": "text/markdown; charset=utf-8" },
         body: `# ${heading}\n\n`,
-      });
-      if (!res.ok) {
-        let data = null;
-        try {
-          data = await res.json();
-        } catch {
-          // Non-JSON answer: fall through to the status text.
-        }
-        throw new Error((data && data.error) || `${res.status} ${res.statusText}`);
-      }
-    } catch (err) {
-      alert(`Could not create the file: ${err.message}`);
+      })
+    );
+    if (!ok) return;
+    await refreshAfterChange();
+    navigateTo(rel);
+  }
+
+  async function createFolder(name) {
+    const rel = paths.newFolderPathFor(state.currentPath, name);
+    const ok = await attempt("Could not create the folder", () =>
+      request(`/api/folder?path=${encodeURIComponent(rel)}`, { method: "POST" })
+    );
+    if (!ok) return;
+    state.openFolders.add(rel);
+    for (const folder of parentFolders(rel)) state.openFolders.add(folder);
+    saveOpenFolders();
+    await refreshAfterChange();
+  }
+
+  // Moves `from` to `to` (rename and "Move to..." both end here), then follows the open
+  // note if it, or a folder above it, was what moved.
+  async function moveItem(node, to) {
+    const from = node.path;
+    if (!to || to === from) return;
+    const ok = await attempt(`Could not move ${node.name}`, () =>
+      request("/api/move", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ from, to }),
+      })
+    );
+    if (!ok) return;
+
+    if (node.type === "folder") {
+      const open = [...state.openFolders];
+      state.openFolders = new Set(open.map(p => paths.rebasePath(p, from, to) || p));
+      for (const folder of parentFolders(to)) state.openFolders.add(folder);
+      saveOpenFolders();
+    }
+
+    const followed = state.currentPath ? paths.rebasePath(state.currentPath, from, to) : null;
+    if (!followed) {
+      await refreshAfterChange();
       return;
     }
+    // Follow the open note: point the hash at its new path without a hashchange, reload
+    // the tree so the new row is marked current, then reopen it (which reloads the links).
+    state.currentPath = followed;
+    history.replaceState(null, "", hashFor(followed));
     await loadTree();
-    navigateTo(rel);
+    navigateTo(followed);
+  }
+
+  function renameItem(node) {
+    const name = askName(`Rename the ${node.type} ${node.name} to:`, node.name);
+    if (!name) return;
+    const to = paths.siblingPath(node.path, name);
+    moveItem(node, to);
+  }
+
+  async function deleteItem(node) {
+    if (!confirm(paths.deleteQuestion(node.name, node.type))) return;
+    const ok = await attempt(`Could not delete ${node.name}`, () =>
+      request(`/api/file?path=${encodeURIComponent(node.path)}`, { method: "DELETE" })
+    );
+    if (!ok) return;
+
+    if (node.type === "folder") {
+      for (const p of [...state.openFolders]) if (paths.isInside(p, node.path)) state.openFolders.delete(p);
+      saveOpenFolders();
+    }
+
+    const lostCurrent = state.currentPath && paths.isInside(state.currentPath, node.path);
+    if (lostCurrent) {
+      showEmpty();
+      if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+    }
+    await refreshAfterChange();
+  }
+
+  el.newNote.addEventListener("click", () => {
+    const name = askName("Name of the new note:", "");
+    if (name) createNote(name);
+  });
+
+  el.newFolder.addEventListener("click", () => {
+    const name = askName("Name of the new folder:", "");
+    if (name) createFolder(name);
+  });
+
+  // ---------- item context menu ----------
+  // One menu element, built once from DOM nodes and moved to where it was asked for.
+
+  const menu = {
+    element: null,
+    node: null,
+    returnFocus: null,
+  };
+
+  function buildMenu() {
+    const box = document.createElement("div");
+    box.className = "context-menu";
+    box.setAttribute("role", "menu");
+    box.hidden = true;
+    const actions = [
+      ["Rename", n => renameItem(n)],
+      ["Move to...", n => openMovePicker(n)],
+      ["Delete", n => deleteItem(n)],
+    ];
+    for (const [label, run] of actions) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "context-menu-item";
+      item.setAttribute("role", "menuitem");
+      item.textContent = label;
+      item.addEventListener("click", () => {
+        const node = menu.node;
+        closeMenu();
+        if (node) run(node);
+      });
+      box.append(item);
+    }
+    box.addEventListener("keydown", event => {
+      const items = [...box.querySelectorAll(".context-menu-item")];
+      const at = items.indexOf(document.activeElement);
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        items[(at + 1 + items.length) % items.length].focus();
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        items[(at - 1 + items.length) % items.length].focus();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        closeMenu();
+      }
+    });
+    document.body.append(box);
+    return box;
+  }
+
+  function openMenu(node, x, y) {
+    if (!menu.element) menu.element = buildMenu();
+    closeMovePicker();
+    menu.node = node;
+    menu.returnFocus = document.activeElement;
+    const box = menu.element;
+    box.hidden = false;
+    // Keep the menu inside the viewport.
+    const width = box.offsetWidth;
+    const height = box.offsetHeight;
+    box.style.left = `${Math.max(4, Math.min(x, window.innerWidth - width - 4))}px`;
+    box.style.top = `${Math.max(4, Math.min(y, window.innerHeight - height - 4))}px`;
+    box.querySelector(".context-menu-item").focus();
+  }
+
+  function closeMenu() {
+    if (!menu.element || menu.element.hidden) return;
+    menu.element.hidden = true;
+    menu.node = null;
+    const back = menu.returnFocus;
+    menu.returnFocus = null;
+    if (back && typeof back.focus === "function" && document.contains(back)) back.focus();
+  }
+
+  el.tree.addEventListener("contextmenu", event => {
+    const node = nodeFromElement(event.target);
+    if (!node) return;
+    event.preventDefault();
+    openMenu(node, event.clientX, event.clientY);
+  });
+
+  // Delete asks first (inside deleteItem); F2 renames the focused item.
+  el.tree.addEventListener("keydown", event => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key !== "Delete" && event.key !== "F2") return;
+    const node = nodeFromElement(event.target);
+    if (!node) return;
+    event.preventDefault();
+    if (event.key === "Delete") deleteItem(node);
+    else renameItem(node);
+  });
+
+  document.addEventListener("mousedown", event => {
+    if (menu.element && !menu.element.hidden && !menu.element.contains(event.target)) closeMenu();
+  });
+
+  el.tree.addEventListener("scroll", closeMenu);
+
+  // ---------- move picker ----------
+  // A small dialog listing every folder the item can go to, the root included.
+
+  const picker = {
+    element: null,
+    list: null,
+    heading: null,
+    node: null,
+    returnFocus: null,
+  };
+
+  function buildPicker() {
+    const backdrop = document.createElement("div");
+    backdrop.className = "picker-backdrop";
+    backdrop.hidden = true;
+
+    const dialog = document.createElement("div");
+    dialog.className = "picker";
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("aria-labelledby", "picker-title");
+
+    const heading = document.createElement("h2");
+    heading.className = "picker-title";
+    heading.id = "picker-title";
+
+    const list = document.createElement("ul");
+    list.className = "picker-list";
+
+    const footer = document.createElement("div");
+    footer.className = "picker-footer";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "button";
+    cancel.textContent = "Cancel";
+    cancel.addEventListener("click", closeMovePicker);
+    footer.append(cancel);
+
+    dialog.append(heading, list, footer);
+    backdrop.append(dialog);
+    backdrop.addEventListener("mousedown", event => {
+      if (event.target === backdrop) closeMovePicker();
+    });
+    backdrop.addEventListener("keydown", event => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeMovePicker();
+      }
+    });
+    document.body.append(backdrop);
+    picker.element = backdrop;
+    picker.list = list;
+    picker.heading = heading;
+  }
+
+  function openMovePicker(node) {
+    if (!picker.element) buildPicker();
+    picker.node = node;
+    picker.returnFocus = document.activeElement;
+    picker.heading.textContent = `Move the ${node.type} ${node.name} to`;
+    picker.list.textContent = "";
+
+    const targets = paths.moveTargets(state.tree, node.path, node.type);
+    if (targets.length === 0) {
+      const li = document.createElement("li");
+      li.className = "picker-empty";
+      li.textContent = "There is no other folder to move this to";
+      picker.list.append(li);
+    }
+    for (const folder of targets) {
+      const li = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "picker-item";
+      button.textContent = folder === "" ? "Root folder" : folder;
+      button.title = folder === "" ? "The open folder itself" : folder;
+      button.style.paddingLeft = `${12 + 14 * (folder ? folder.split("/").length : 0)}px`;
+      button.addEventListener("click", () => {
+        const target = picker.node;
+        closeMovePicker();
+        if (target) moveItem(target, paths.movedPath(target.path, folder));
+      });
+      li.append(button);
+      picker.list.append(li);
+    }
+
+    picker.element.hidden = false;
+    const first = picker.list.querySelector(".picker-item") || picker.element.querySelector(".button");
+    if (first) first.focus();
+  }
+
+  function closeMovePicker() {
+    if (!picker.element || picker.element.hidden) return;
+    picker.element.hidden = true;
+    picker.node = null;
+    picker.list.textContent = "";
+    const back = picker.returnFocus;
+    picker.returnFocus = null;
+    if (back && typeof back.focus === "function" && document.contains(back)) back.focus();
   }
 
   // Sets the hash; the hashchange listener does the actual opening so that direct URL
