@@ -5,9 +5,15 @@
 <link rel="stylesheet" href="plexar-tokens.css">
 <style>
 body{margin:0; min-height:100vh; background:var(--px-bg); color:var(--px-text); font-family:var(--px-font-ui)}
-main{max-width:640px; margin:0 auto; padding:32px 16px; display:flex; flex-direction:column; gap:16px}
+main{max-width:640px; margin:0 auto; padding:32px 16px; display:flex; flex-direction:column; gap:24px}
 h1{margin:0; font-family:var(--px-font-display); font-weight:500; color:var(--px-fg)}
 form{display:flex; gap:8px}
+/* The search box, active-tag row, count, list and empty state form one block with tighter spacing. */
+#notes{display:flex; flex-direction:column; gap:12px}
+#head{display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:24px; padding:0 2px}
+#count{margin-left:auto; font-size:0.85em; color:var(--px-dim); white-space:nowrap}
+#empty{display:none; padding:32px 16px; text-align:center; color:var(--px-muted); border:1px dashed var(--px-border); border-radius:var(--px-radius)}
+#empty.on{display:block}
 input{flex:1; padding:10px 12px; border-radius:var(--px-radius-sm); border:1px solid var(--px-border); background:var(--px-surface); color:var(--px-fg)}
 button{padding:10px 14px; border-radius:var(--px-radius-sm); border:1px solid var(--px-accent); background:var(--px-accent); color:var(--px-bg); cursor:pointer}
 ul{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px}
@@ -22,7 +28,7 @@ li .body{flex:1; display:flex; flex-direction:column; gap:6px; min-width:0}
 .chip:hover,.chip[aria-pressed="true"]{color:var(--px-fg); border-color:var(--px-accent)}
 #search{width:100%; box-sizing:border-box; font:inherit}
 #search:focus{outline:none; border-color:var(--px-accent)}
-#filter{display:none; align-items:center; gap:8px; color:var(--px-muted)}
+#filter{display:none; align-items:center; gap:8px; font-size:0.9em; color:var(--px-muted)}
 #filter.on{display:flex}
 #filter .chip{cursor:default}
 #filter .clear{background:none; color:var(--px-muted); border-color:var(--px-border); padding:2px 8px; border-radius:var(--px-radius-lg); line-height:1}
@@ -31,9 +37,15 @@ li .body{flex:1; display:flex; flex-direction:column; gap:6px; min-width:0}
 <main>
   <h1>Plexar Notes</h1>
   <form id="add"><input id="text" placeholder="Write a note" aria-label="note"><button>Add</button></form>
-  <input id="search" type="search" placeholder="Search notes" aria-label="search">
-  <div id="filter" aria-live="polite">Showing <span id="filter-tag" class="chip"></span><button type="button" class="clear" id="filter-clear" aria-label="clear tag filter" title="Clear filter">&times;</button></div>
-  <ul id="list"></ul>
+  <section id="notes" aria-label="notes">
+    <input id="search" type="search" placeholder="Search notes" aria-label="search">
+    <div id="head">
+      <div id="filter" aria-live="polite">Showing <span id="filter-tag" class="chip"></span><button type="button" class="clear" id="filter-clear" aria-label="clear tag filter" title="Clear filter">&times;</button></div>
+      <span id="count" aria-live="polite"></span>
+    </div>
+    <ul id="list"></ul>
+    <p id="empty" role="status"></p>
+  </section>
 </main>
 <script src="notes.js"></script>
 <script src="storage.js"></script>
@@ -48,7 +60,15 @@ function render(){
   const list = document.getElementById("list");
   list.innerHTML = "";
   const searchValue = document.getElementById("search").value;
-  const shown = filterNotes(notes, searchValue, activeTag);
+  const shown = sortNewest(filterNotes(notes, searchValue, activeTag));
+  const filtering = searchValue.trim() !== "" || activeTag !== null;
+  const plural = notes.length === 1 ? "note" : "notes";
+  document.getElementById("count").textContent = filtering
+    ? shown.length + " of " + notes.length + " " + plural
+    : notes.length + " " + plural;
+  const empty = document.getElementById("empty");
+  empty.classList.toggle("on", shown.length === 0);
+  empty.textContent = shown.length ? "" : (notes.length ? "Nothing matches" : "No notes yet");
   for (const n of shown){
     const li = document.createElement("li");
     const body = document.createElement("div");
