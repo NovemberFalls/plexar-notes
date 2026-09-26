@@ -606,9 +606,9 @@
     box.setAttribute("role", "menu");
     box.hidden = true;
     const actions = [
-      ["Rename", () => renameItem(menu.node)],
-      ["Move to...", () => openMovePicker(menu.node)],
-      ["Delete", () => deleteItem(menu.node)],
+      ["Rename", n => renameItem(n)],
+      ["Move to...", n => openMovePicker(n)],
+      ["Delete", n => deleteItem(n)],
     ];
     for (const [label, run] of actions) {
       const item = document.createElement("button");
@@ -619,7 +619,7 @@
       item.addEventListener("click", () => {
         const node = menu.node;
         closeMenu();
-        if (node) run();
+        if (node) run(node);
       });
       box.append(item);
     }
