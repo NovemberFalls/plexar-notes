@@ -20,4 +20,15 @@ function editNote(notes, id, text) {
   return notes.map(n => (n.id === id ? { ...n, text: t } : n));
 }
 
-if (typeof module !== "undefined") module.exports = { addNote, removeNote, editNote };
+// Inline tags: a `#` at the start of the text or after whitespace, followed by one or more
+// of [A-Za-z0-9_-]. Returns lowercase tags without the `#`, de-duplicated, in first-seen order.
+function tagsOf(text) {
+  if (typeof text !== "string" || !text) return [];
+  const seen = new Set();
+  const re = /(^|\s)#([A-Za-z0-9_-]+)/g;
+  let m;
+  while ((m = re.exec(text)) !== null) seen.add(m[2].toLowerCase());
+  return [...seen];
+}
+
+if (typeof module !== "undefined") module.exports = { addNote, removeNote, editNote, tagsOf };

@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { addNote, removeNote, editNote } = require("../notes.js");
+const { addNote, removeNote, editNote, tagsOf } = require("../notes.js");
 
 test("addNote appends a trimmed note with the next id", () => {
   const a = addNote([], "  first  ", 1);
@@ -44,4 +44,33 @@ test("editNote does not mutate the input array or its notes", () => {
   assert.notStrictEqual(r, a);
   assert.notStrictEqual(r[0], a[0]);
   assert.strictEqual(JSON.stringify(a), snapshot);
+});
+
+test("tagsOf lowercases and de-duplicates tags in order of first appearance", () => {
+  assert.deepStrictEqual(tagsOf("buy milk #home #Work #home"), ["home", "work"]);
+});
+
+test("tagsOf returns [] for text with no tags", () => {
+  assert.deepStrictEqual(tagsOf("buy milk"), []);
+});
+
+test("tagsOf returns [] for empty or non-string input", () => {
+  assert.deepStrictEqual(tagsOf(""), []);
+  assert.deepStrictEqual(tagsOf(undefined), []);
+  assert.deepStrictEqual(tagsOf(null), []);
+  assert.deepStrictEqual(tagsOf(42), []);
+});
+
+test("tagsOf ignores a lone #", () => {
+  assert.deepStrictEqual(tagsOf("#"), []);
+  assert.deepStrictEqual(tagsOf("a # b"), []);
+});
+
+test("tagsOf finds a tag at the start of the text", () => {
+  assert.deepStrictEqual(tagsOf("#todo first"), ["todo"]);
+});
+
+test("tagsOf requires whitespace before the #", () => {
+  assert.deepStrictEqual(tagsOf("a#b c#d"), []);
+  assert.deepStrictEqual(tagsOf("a\t#b\n#c"), ["b", "c"]);
 });
