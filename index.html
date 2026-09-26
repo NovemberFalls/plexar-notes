@@ -13,6 +13,9 @@ button{padding:10px 14px; border-radius:var(--px-radius-sm); border:1px solid va
 ul{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px}
 li{display:flex; justify-content:space-between; gap:8px; padding:12px; border-radius:var(--px-radius); background:var(--px-surface); border:1px solid var(--px-border)}
 li button{background:none; color:var(--px-muted); border-color:var(--px-border); padding:4px 10px}
+li .text{flex:1; cursor:text; overflow-wrap:anywhere}
+li .text:hover{color:var(--px-fg)}
+li input{padding:4px 8px; border-color:var(--px-accent)}
 </style></head><body>
 <main>
   <h1>Plexar Notes</h1>
@@ -28,13 +31,39 @@ function render(){
   list.innerHTML = "";
   for (const n of notes){
     const li = document.createElement("li");
-    li.textContent = n.text;
+    const text = document.createElement("span");
+    text.className = "text";
+    text.textContent = n.text;
+    text.title = "Click to edit";
+    text.onclick = () => startEdit(li, text, n);
     const del = document.createElement("button");
     del.textContent = "Delete";
     del.onclick = () => { notes = removeNote(notes, n.id); saveNotes(notes); render(); };
-    li.append(del);
+    li.append(text, del);
     list.append(li);
   }
+}
+// Swap a note's text for an input. Enter saves (via editNote), Escape or blur cancels.
+function startEdit(li, text, n){
+  const box = document.createElement("input");
+  box.type = "text";
+  box.value = n.text;
+  box.setAttribute("aria-label", "edit note");
+  let done = false;
+  const finish = save => {
+    if (done) return;
+    done = true;
+    if (save){ notes = editNote(notes, n.id, box.value); saveNotes(notes); }
+    render();
+  };
+  box.onkeydown = e => {
+    if (e.key === "Enter"){ e.preventDefault(); finish(true); }
+    else if (e.key === "Escape"){ e.preventDefault(); finish(false); }
+  };
+  box.onblur = () => finish(false);
+  li.replaceChild(box, text);
+  box.focus();
+  box.select();
 }
 document.getElementById("add").onsubmit = e => {
   e.preventDefault();

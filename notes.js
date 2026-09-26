@@ -12,4 +12,12 @@ function removeNote(notes, id) {
   return notes.filter(n => n.id !== id);
 }
 
-if (typeof module !== "undefined") module.exports = { addNote, removeNote };
+// Replace one note's text (trimmed). Empty text or an unknown id leaves the list untouched,
+// so an accidental empty edit can never wipe a note.
+function editNote(notes, id, text) {
+  const t = String(text || "").trim();
+  if (!t || !notes.some(n => n.id === id)) return notes;
+  return notes.map(n => (n.id === id ? { ...n, text: t } : n));
+}
+
+if (typeof module !== "undefined") module.exports = { addNote, removeNote, editNote };

@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { addNote, removeNote } = require("../notes.js");
+const { addNote, removeNote, editNote } = require("../notes.js");
 
 test("addNote appends a trimmed note with the next id", () => {
   const a = addNote([], "  first  ", 1);
@@ -15,4 +15,33 @@ test("addNote ignores empty text", () => {
 test("removeNote drops only that id", () => {
   const a = addNote(addNote([], "a", 1), "b", 2);
   assert.deepStrictEqual(removeNote(a, 1).map(n => n.text), ["b"]);
+});
+
+test("editNote replaces and trims the text, keeping id and created", () => {
+  const a = addNote(addNote([], "a", 1), "b", 2);
+  assert.deepStrictEqual(editNote(a, 1, "  changed  "), [
+    { id: 1, text: "changed", created: 1 },
+    { id: 2, text: "b", created: 2 },
+  ]);
+});
+
+test("editNote ignores empty or whitespace text", () => {
+  const a = addNote([], "a", 1);
+  assert.deepStrictEqual(editNote(a, 1, ""), a);
+  assert.deepStrictEqual(editNote(a, 1, "   "), a);
+  assert.deepStrictEqual(editNote(a, 1, null), a);
+});
+
+test("editNote ignores an unknown id", () => {
+  const a = addNote([], "a", 1);
+  assert.deepStrictEqual(editNote(a, 99, "x"), a);
+});
+
+test("editNote does not mutate the input array or its notes", () => {
+  const a = addNote(addNote([], "a", 1), "b", 2);
+  const snapshot = JSON.stringify(a);
+  const r = editNote(a, 1, "changed");
+  assert.notStrictEqual(r, a);
+  assert.notStrictEqual(r[0], a[0]);
+  assert.strictEqual(JSON.stringify(a), snapshot);
 });
