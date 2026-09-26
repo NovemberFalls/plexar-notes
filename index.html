@@ -16,8 +16,16 @@
         <div class="app-name">Plexar Notes</div>
         <p class="folder-name" id="folder-name" title="Open folder"></p>
       </div>
-      <button class="button" id="refresh" type="button" title="Reload the folder tree from disk">Refresh</button>
+      <div class="sidebar-actions">
+        <button class="button" id="quick-open" type="button" title="Quick open (Ctrl+P)">Quick open</button>
+        <button class="button" id="refresh" type="button" title="Reload the folder tree from disk">Refresh</button>
+      </div>
     </header>
+    <div class="search">
+      <label class="search-label" for="search-input">Search</label>
+      <input class="search-input" id="search-input" type="search" placeholder="Search in files (Ctrl+Shift+F)" autocomplete="off" spellcheck="false">
+      <div class="search-results" id="search-results" aria-live="polite"></div>
+    </div>
     <nav class="tree" id="tree" aria-label="Files"></nav>
   </aside>
   <main class="main" id="main">
@@ -32,10 +40,17 @@
     </article>
   </main>
 </div>
+<div class="palette-backdrop" id="palette" hidden>
+  <div class="palette" role="dialog" aria-modal="true" aria-label="Quick open">
+    <input class="palette-input" id="palette-input" type="text" placeholder="Type a file name" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list">
+    <ul class="palette-list" id="palette-list" role="listbox"></ul>
+  </div>
+</div>
 <script src="vendor/marked.min.js"></script>
 <script src="vendor/highlight.min.js"></script>
 <script src="lib/render.js"></script>
 <script src="lib/wikilinks.js"></script>
+<script src="lib/search.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

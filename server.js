@@ -9,6 +9,7 @@ const path = require("node:path");
 const { resolveInside, toPosix } = require("./lib/safe-path.js");
 const { buildTree } = require("./lib/tree.js");
 const { buildLinkIndex } = require("./lib/wikilinks.js");
+const { fullTextSearch } = require("./lib/search.js");
 
 const REPO_DIR = __dirname;
 const MAX_BODY = 20 * 1024 * 1024; // 20 MB cap on written note bodies
@@ -162,9 +163,9 @@ function createServer(folder) {
     async tree() {
       return buildTree(await walk(rootAbs, "", []));
     },
-    // Reads every `.md` file under the folder (dotfiles already skipped by walk) and builds
-    // the link index: {links, backlinks, unresolved} keyed by posix-relative paths.
-    async links() {
+    // Reads every `.md` file under the folder (dotfiles already skipped by walk) as
+    // [{path, content}] with posix-relative paths.
+    async markdownFiles() {
       const entries = await walk(rootAbs, "", []);
       const files = [];
       for (const entry of entries) {
@@ -172,7 +173,18 @@ function createServer(folder) {
         const content = await fsp.readFile(path.join(rootAbs, entry.path), "utf8");
         files.push({ path: entry.path, content });
       }
-      return buildLinkIndex(files);
+      return files;
+    },
+    // The link index: {links, backlinks, unresolved} keyed by posix-relative paths.
+    async links() {
+      return buildLinkIndex(await api.markdownFiles());
+    },
+    // Full-text search over every `.md` file: {results: [{path, line, text}]}. An empty
+    // query answers no results without touching the disk.
+    async search(query) {
+      const q = String(query || "").trim();
+      if (q.length === 0) return { results: [] };
+      return { results: fullTextSearch(await api.markdownFiles(), q) };
     },
     async readFile(rel) {
       const abs = resolveInside(rootAbs, rel);
@@ -227,6 +239,9 @@ function createServer(folder) {
       }
       if (pathname === "/api/links" && method === "GET") {
         return sendJson(res, 200, await api.links());
+      }
+      if (pathname === "/api/search" && method === "GET") {
+        return sendJson(res, 200, await api.search(url.searchParams.get("q")));
       }
       if (pathname === "/api/file") {
         if (pathParam === null) throw httpError(400, "Missing path");
