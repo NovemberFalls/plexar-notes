@@ -61,6 +61,12 @@ test("ensureFolder creates the folder and Welcome.md only when missing", () => {
   fs.rmSync(fresh, { recursive: true });
 });
 
+test("info returns the basename of the served folder", async () => {
+  const r = await fetch(`${base}/api/info`);
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(await r.json(), { folder: path.basename(tmp) });
+});
+
 test("tree lists a nested folder and file with posix paths", async () => {
   fs.mkdirSync(path.join(tmp, "Projects", "Deep"), { recursive: true });
   fs.writeFileSync(path.join(tmp, "Projects", "Deep", "Plan.md"), "# Plan", "utf8");
