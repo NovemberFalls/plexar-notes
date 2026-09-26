@@ -20,6 +20,8 @@ li .body{flex:1; display:flex; flex-direction:column; gap:6px; min-width:0}
 .chips{display:flex; flex-wrap:wrap; gap:6px}
 .chip{font:inherit; font-size:0.8em; line-height:1; padding:4px 10px; border-radius:var(--px-radius-lg); border:1px solid var(--px-border); background:var(--px-elev); color:var(--px-muted); cursor:pointer}
 .chip:hover,.chip[aria-pressed="true"]{color:var(--px-fg); border-color:var(--px-accent)}
+#search{width:100%; box-sizing:border-box; font:inherit}
+#search:focus{outline:none; border-color:var(--px-accent)}
 #filter{display:none; align-items:center; gap:8px; color:var(--px-muted)}
 #filter.on{display:flex}
 #filter .chip{cursor:default}
@@ -29,6 +31,7 @@ li .body{flex:1; display:flex; flex-direction:column; gap:6px; min-width:0}
 <main>
   <h1>Plexar Notes</h1>
   <form id="add"><input id="text" placeholder="Write a note" aria-label="note"><button>Add</button></form>
+  <input id="search" type="search" placeholder="Search notes" aria-label="search">
   <div id="filter" aria-live="polite">Showing <span id="filter-tag" class="chip"></span><button type="button" class="clear" id="filter-clear" aria-label="clear tag filter" title="Clear filter">&times;</button></div>
   <ul id="list"></ul>
 </main>
@@ -44,7 +47,8 @@ function render(){
   document.getElementById("filter-tag").textContent = activeTag === null ? "" : "#" + activeTag;
   const list = document.getElementById("list");
   list.innerHTML = "";
-  const shown = activeTag === null ? notes : notes.filter(n => tagsOf(n.text).includes(activeTag));
+  const searchValue = document.getElementById("search").value;
+  const shown = filterNotes(notes, searchValue, activeTag);
   for (const n of shown){
     const li = document.createElement("li");
     const body = document.createElement("div");
@@ -79,6 +83,7 @@ function render(){
   }
 }
 document.getElementById("filter-clear").onclick = () => setFilter(null);
+document.getElementById("search").oninput = () => render();
 // Swap a note's text for an input. Enter saves (via editNote), Escape or blur cancels.
 function startEdit(parent, text, n){
   const box = document.createElement("input");
