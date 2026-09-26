@@ -155,6 +155,9 @@ function createServer(folder) {
   const rootAbs = path.resolve(folder);
 
   const api = {
+    info() {
+      return { folder: path.basename(rootAbs) };
+    },
     async tree() {
       return buildTree(await walk(rootAbs, "", []));
     },
@@ -203,6 +206,9 @@ function createServer(folder) {
     const pathParam = url.searchParams.get("path");
 
     if (pathname.startsWith("/api/")) {
+      if (pathname === "/api/info" && method === "GET") {
+        return sendJson(res, 200, api.info());
+      }
       if (pathname === "/api/tree" && method === "GET") {
         return sendJson(res, 200, await api.tree());
       }
