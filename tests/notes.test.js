@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { addNote, removeNote, editNote, tagsOf } = require("../notes.js");
+const { addNote, removeNote, editNote, tagsOf, filterNotes } = require("../notes.js");
 
 test("addNote appends a trimmed note with the next id", () => {
   const a = addNote([], "  first  ", 1);
@@ -73,4 +73,45 @@ test("tagsOf finds a tag at the start of the text", () => {
 test("tagsOf requires whitespace before the #", () => {
   assert.deepStrictEqual(tagsOf("a#b c#d"), []);
   assert.deepStrictEqual(tagsOf("a\t#b\n#c"), ["b", "c"]);
+});
+
+const sample = [
+  { id: 1, text: "Buy Milk #home", created: 1 },
+  { id: 2, text: "fix bug #work", created: 2 },
+  { id: 3, text: "milk the goat #work", created: 3 },
+];
+const ids = r => r.map(n => n.id);
+
+test("filterNotes matches the query case-insensitively and trims it", () => {
+  assert.deepStrictEqual(ids(filterNotes(sample, "MILK", "")), [1, 3]);
+  assert.deepStrictEqual(ids(filterNotes(sample, "  bug  ", "")), [2]);
+});
+
+test("filterNotes with an empty or missing query returns every note", () => {
+  assert.deepStrictEqual(ids(filterNotes(sample, "", undefined)), [1, 2, 3]);
+  assert.deepStrictEqual(ids(filterNotes(sample, undefined, "")), [1, 2, 3]);
+  assert.deepStrictEqual(ids(filterNotes(sample, "   ", null)), [1, 2, 3]);
+});
+
+test("filterNotes with only a tag keeps notes carrying that tag (case-insensitive)", () => {
+  assert.deepStrictEqual(ids(filterNotes(sample, undefined, "work")), [2, 3]);
+  assert.deepStrictEqual(ids(filterNotes(sample, "", "HOME")), [1]);
+});
+
+test("filterNotes requires both query and tag to match", () => {
+  assert.deepStrictEqual(ids(filterNotes(sample, "milk", "work")), [3]);
+  assert.deepStrictEqual(ids(filterNotes(sample, "bug", "home")), []);
+});
+
+test("filterNotes returns [] when nothing matches", () => {
+  assert.deepStrictEqual(filterNotes(sample, "zzz", ""), []);
+  assert.deepStrictEqual(filterNotes(sample, "", "nope"), []);
+});
+
+test("filterNotes returns a new array and does not mutate the input", () => {
+  const snapshot = JSON.stringify(sample);
+  const r = filterNotes(sample, "", "");
+  assert.notStrictEqual(r, sample);
+  assert.deepStrictEqual(r, sample);
+  assert.strictEqual(JSON.stringify(sample), snapshot);
 });

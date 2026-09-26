@@ -31,4 +31,18 @@ function tagsOf(text) {
   return [...seen];
 }
 
-if (typeof module !== "undefined") module.exports = { addNote, removeNote, editNote, tagsOf };
+// Keep the notes matching both a free-text query (trimmed, case-insensitive substring of the
+// text; empty matches all) and a tag (must appear in tagsOf(text); empty matches all).
+// Returns a new array in the original order.
+function filterNotes(notes, query, tag) {
+  const q = String(query || "").trim().toLowerCase();
+  const t = String(tag || "").trim().toLowerCase();
+  return notes.filter(n => {
+    const text = String(n.text || "");
+    if (q && !text.toLowerCase().includes(q)) return false;
+    if (t && !tagsOf(text).includes(t)) return false;
+    return true;
+  });
+}
+
+if (typeof module !== "undefined") module.exports = { addNote, removeNote, editNote, tagsOf, filterNotes };
