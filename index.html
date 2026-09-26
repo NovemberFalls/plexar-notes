@@ -16,35 +16,71 @@ li button{background:none; color:var(--px-muted); border-color:var(--px-border);
 li .text{flex:1; cursor:text; overflow-wrap:anywhere}
 li .text:hover{color:var(--px-fg)}
 li input{padding:4px 8px; border-color:var(--px-accent)}
+li .body{flex:1; display:flex; flex-direction:column; gap:6px; min-width:0}
+.chips{display:flex; flex-wrap:wrap; gap:6px}
+.chip{font:inherit; font-size:0.8em; line-height:1; padding:4px 10px; border-radius:var(--px-radius-lg); border:1px solid var(--px-border); background:var(--px-elev); color:var(--px-muted); cursor:pointer}
+.chip:hover,.chip[aria-pressed="true"]{color:var(--px-fg); border-color:var(--px-accent)}
+#filter{display:none; align-items:center; gap:8px; color:var(--px-muted)}
+#filter.on{display:flex}
+#filter .chip{cursor:default}
+#filter .clear{background:none; color:var(--px-muted); border-color:var(--px-border); padding:2px 8px; border-radius:var(--px-radius-lg); line-height:1}
+#filter .clear:hover{color:var(--px-fg)}
 </style></head><body>
 <main>
   <h1>Plexar Notes</h1>
   <form id="add"><input id="text" placeholder="Write a note" aria-label="note"><button>Add</button></form>
+  <div id="filter" aria-live="polite">Showing <span id="filter-tag" class="chip"></span><button type="button" class="clear" id="filter-clear" aria-label="clear tag filter" title="Clear filter">&times;</button></div>
   <ul id="list"></ul>
 </main>
 <script src="notes.js"></script>
 <script src="storage.js"></script>
 <script>
 let notes = loadNotes();
+let activeTag = null; // when set, only notes whose tagsOf includes it are listed
+function setFilter(tag){ activeTag = tag; render(); }
 function render(){
+  const filter = document.getElementById("filter");
+  filter.classList.toggle("on", activeTag !== null);
+  document.getElementById("filter-tag").textContent = activeTag === null ? "" : "#" + activeTag;
   const list = document.getElementById("list");
   list.innerHTML = "";
-  for (const n of notes){
+  const shown = activeTag === null ? notes : notes.filter(n => tagsOf(n.text).includes(activeTag));
+  for (const n of shown){
     const li = document.createElement("li");
+    const body = document.createElement("div");
+    body.className = "body";
     const text = document.createElement("span");
     text.className = "text";
     text.textContent = n.text;
     text.title = "Click to edit";
-    text.onclick = () => startEdit(li, text, n);
+    text.onclick = () => startEdit(body, text, n);
+    body.append(text);
+    const tags = tagsOf(n.text);
+    if (tags.length){
+      const chips = document.createElement("div");
+      chips.className = "chips";
+      for (const tag of tags){
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "chip";
+        chip.textContent = "#" + tag;
+        chip.title = "Show only #" + tag;
+        chip.setAttribute("aria-pressed", String(tag === activeTag));
+        chip.onclick = () => setFilter(tag);
+        chips.append(chip);
+      }
+      body.append(chips);
+    }
     const del = document.createElement("button");
     del.textContent = "Delete";
     del.onclick = () => { notes = removeNote(notes, n.id); saveNotes(notes); render(); };
-    li.append(text, del);
+    li.append(body, del);
     list.append(li);
   }
 }
+document.getElementById("filter-clear").onclick = () => setFilter(null);
 // Swap a note's text for an input. Enter saves (via editNote), Escape or blur cancels.
-function startEdit(li, text, n){
+function startEdit(parent, text, n){
   const box = document.createElement("input");
   box.type = "text";
   box.value = n.text;
@@ -61,7 +97,7 @@ function startEdit(li, text, n){
     else if (e.key === "Escape"){ e.preventDefault(); finish(false); }
   };
   box.onblur = () => finish(false);
-  li.replaceChild(box, text);
+  parent.replaceChild(box, text);
   box.focus();
   box.select();
 }
