@@ -33,9 +33,17 @@
   </aside>
   <main class="main" id="main">
     <div class="empty" id="empty">Open a note from the folder tree</div>
+    <div class="note-toolbar" id="note-toolbar" hidden>
+      <div class="segmented" role="group" aria-label="View mode">
+        <button class="segment" id="mode-read" type="button" aria-pressed="true" title="Show the rendered note (Ctrl+E toggles)">Read</button>
+        <button class="segment" id="mode-edit" type="button" aria-pressed="false" title="Edit the raw Markdown (Ctrl+E toggles)">Edit</button>
+      </div>
+      <p class="save-status" id="save-status" role="status" aria-live="polite"></p>
+    </div>
     <article class="note" id="note" hidden>
       <h1 class="note-title" id="note-title"></h1>
       <div class="note-body" id="note-body"></div>
+      <textarea class="note-editor" id="note-editor" hidden spellcheck="false" autocomplete="off" aria-label="Note text"></textarea>
       <section class="backlinks" id="backlinks" hidden aria-labelledby="backlinks-title">
         <h2 class="backlinks-title" id="backlinks-title">Linked from</h2>
         <ul class="backlinks-list" id="backlinks-list"></ul>
@@ -55,6 +63,7 @@
 <script src="lib/wikilinks.js"></script>
 <script src="lib/search.js"></script>
 <script src="lib/paths-ui.js"></script>
+<script src="lib/autosave.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
