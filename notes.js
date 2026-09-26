@@ -45,4 +45,9 @@ function filterNotes(notes, query, tag) {
   });
 }
 
-if (typeof module !== "undefined") module.exports = { addNote, removeNote, editNote, tagsOf, filterNotes };
+// Newest first: `created` descending, ties broken by `id` descending. Returns a new array.
+function sortNewest(notes) {
+  return [...notes].sort((a, b) => (b.created - a.created) || (b.id - a.id));
+}
+
+if (typeof module !== "undefined") module.exports = { addNote, removeNote, editNote, tagsOf, filterNotes, sortNewest };

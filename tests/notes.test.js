@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { addNote, removeNote, editNote, tagsOf, filterNotes } = require("../notes.js");
+const { addNote, removeNote, editNote, tagsOf, filterNotes, sortNewest } = require("../notes.js");
 
 test("addNote appends a trimmed note with the next id", () => {
   const a = addNote([], "  first  ", 1);
@@ -114,4 +114,35 @@ test("filterNotes returns a new array and does not mutate the input", () => {
   assert.notStrictEqual(r, sample);
   assert.deepStrictEqual(r, sample);
   assert.strictEqual(JSON.stringify(sample), snapshot);
+});
+
+test("sortNewest orders notes by created descending", () => {
+  const a = [
+    { id: 1, text: "old", created: 10 },
+    { id: 2, text: "newest", created: 30 },
+    { id: 3, text: "middle", created: 20 },
+  ];
+  assert.deepStrictEqual(ids(sortNewest(a)), [2, 3, 1]);
+});
+
+test("sortNewest breaks created ties by id descending", () => {
+  const a = [
+    { id: 1, text: "a", created: 5 },
+    { id: 2, text: "b", created: 9 },
+    { id: 3, text: "c", created: 9 },
+  ];
+  assert.deepStrictEqual(ids(sortNewest(a)), [3, 2, 1]);
+});
+
+test("sortNewest returns a new array and does not mutate the input", () => {
+  const a = [
+    { id: 1, text: "a", created: 1 },
+    { id: 2, text: "b", created: 2 },
+  ];
+  const snapshot = JSON.stringify(a);
+  const r = sortNewest(a);
+  assert.notStrictEqual(r, a);
+  assert.deepStrictEqual(ids(r), [2, 1]);
+  assert.strictEqual(JSON.stringify(a), snapshot);
+  assert.deepStrictEqual(sortNewest([]), []);
 });
